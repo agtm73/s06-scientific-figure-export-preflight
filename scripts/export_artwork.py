@@ -146,7 +146,9 @@ def _length_mm(value: Any, unit: Optional[str] = None) -> Optional[float]:
     if u in {"pt", "point", "points"}:
         return n * 25.4 / 72.0
     if u in {"px", "pixel", "pixels"}:
-        return n  # caller must convert with dpi; handled separately
+        # Pixels cannot be converted without a dpi value; return None so callers
+        # treat the dimension as unknown instead of magnifying it 25x into mm.
+        return None
     return n
 
 
@@ -237,7 +239,8 @@ def parse_spec(data: Any, figure_size_in: Optional[Tuple[float, float]] = None) 
         spec["case_id"] = str(cid)
 
     # format
-    raw_fmt = r.get(["format", "file_format", "output_format", "target_format", "file_type", "格式", "文件格式", "输出格式"])
+    raw_fmt = r.get(["format", "file_format", "output_format", "target_format", "file_type", "export_format",
+                     "save_format", "image_format", "target_file_format", "格式", "文件格式", "输出格式", "输出文件格式"])
     if isinstance(raw_fmt, dict):
         raw_fmt = raw_fmt.get("name") or raw_fmt.get("type") or raw_fmt.get("extension")
     fmt = ap.canon_format(raw_fmt) if raw_fmt else ""
@@ -249,7 +252,8 @@ def parse_spec(data: Any, figure_size_in: Optional[Tuple[float, float]] = None) 
     if not file_name:
         # fall back to a path-like string containing an extension
         for path, value in r.items:
-            if isinstance(value, str) and re.search(r"\.(tiff?|pdf|eps)$", value, re.I) and "file" in path:
+            if isinstance(value, str) and re.search(r"\.(tiff?|pdf|eps)$", value, re.I) and \
+                    any(h in path for h in ("file", "output", "target", "result")):
                 file_name = value
                 break
     if file_name:
@@ -257,17 +261,21 @@ def parse_spec(data: Any, figure_size_in: Optional[Tuple[float, float]] = None) 
         if not fmt:
             fmt = ap.canon_format(Path(file_name).suffix)
     if not fmt:
-        fmt = "PNG"
+        # Do not invent a default format: an undeterminable format must fail
+        # honestly later instead of silently exporting the wrong container.
+        fmt = ""
     spec["format"] = fmt
-    ext = {"TIFF": "tiff", "PDF": "pdf", "EPS": "eps"}.get(fmt, fmt.lower())
+    ext = {"TIFF": "tiff", "PDF": "pdf", "EPS": "eps"}.get(fmt, fmt.lower()) if fmt else ""
     if not file_name:
-        file_name = f"figure.{ext}"
-    if not Path(file_name).suffix:
+        file_name = f"figure.{ext}" if ext else "figure"
+    if ext and not Path(file_name).suffix:
         file_name = f"{file_name}.{ext}"
     spec["file_name"] = file_name
 
     # resolution
-    dpi_val = r.get(["dpi", "resolution_dpi", "output_dpi", "ppi", "resolution", "分辨率", "dpi_resolution", "resolution_ppi"])
+    dpi_val = r.get(["dpi", "resolution_dpi", "output_dpi", "ppi", "resolution", "分辨率", "dpi_resolution",
+                     "resolution_ppi", "min_dpi", "target_dpi", "print_resolution", "raster_dpi",
+                     "output_resolution", "最低分辨率", "打印分辨率"])
     if isinstance(dpi_val, dict):
         dpi_val = dpi_val.get("dpi") or dpi_val.get("value") or dpi_val.get("ppi")
     if isinstance(dpi_val, (list, tuple)):
@@ -314,8 +322,16 @@ def parse_spec(data: Any, figure_size_in: Optional[Tuple[float, float]] = None) 
                 return _length_mm(vv, uu), None
             return None, None
         if v is not None:
-            if _norm(unit or "") in {"px", "pixel", "pixels"} and spec.get("dpi"):
-                return _number(v) / spec["dpi"] * 25.4, "px"
+            if _norm(unit or "") in {"px", "pixel", "pixels"}:
+                if spec.get("dpi"):
+                    return _number(v) / spec["dpi"] * 25.4, "px"
+                return None, None
+            if isinstance(v, str) and re.search(r"\b(?:px|pixel|pixels)\b", v.lower()):
+                # e.g. "2550 px": convert only when dpi is known; never read px as mm
+                if spec.get("dpi"):
+                    n = _number(v)
+                    return (n / spec["dpi"] * 25.4 if n is not None else None), "px"
+                return None, None
             return _length_mm(v, unit or "mm"), None
         return None, None
 
@@ -363,14 +379,24 @@ def parse_spec(data: Any, figure_size_in: Optional[Tuple[float, float]] = None) 
             elif kn in {"height", "h", "y", "高度", "高"}:
                 hv = v
         if wv is not None:
-            if _norm(su) in {"px", "pixel", "pixels"} and spec.get("dpi"):
-                w_mm = _number(wv) / spec["dpi"] * 25.4
+            if _norm(su) in {"px", "pixel", "pixels"}:
+                if spec.get("dpi"):
+                    w_mm = _number(wv) / spec["dpi"] * 25.4
+            elif isinstance(wv, str) and re.search(r"\b(?:px|pixel|pixels)\b", wv.lower()):
+                if spec.get("dpi"):
+                    n = _number(wv)
+                    w_mm = n / spec["dpi"] * 25.4 if n is not None else None
             else:
                 w_mm = _length_mm(wv, su)
             if isinstance(wv, str) and "mm" in wv.lower(): w_mm = _length_mm(wv, "mm")
         if hv is not None:
-            if _norm(su) in {"px", "pixel", "pixels"} and spec.get("dpi"):
-                h_mm = _number(hv) / spec["dpi"] * 25.4
+            if _norm(su) in {"px", "pixel", "pixels"}:
+                if spec.get("dpi"):
+                    h_mm = _number(hv) / spec["dpi"] * 25.4
+            elif isinstance(hv, str) and re.search(r"\b(?:px|pixel|pixels)\b", hv.lower()):
+                if spec.get("dpi"):
+                    n = _number(hv)
+                    h_mm = n / spec["dpi"] * 25.4 if n is not None else None
             else:
                 h_mm = _length_mm(hv, su)
             if isinstance(hv, str) and "mm" in hv.lower(): h_mm = _length_mm(hv, "mm")
@@ -406,12 +432,16 @@ def parse_spec(data: Any, figure_size_in: Optional[Tuple[float, float]] = None) 
     if size_unit:
         spec["unit_source"] = str(size_unit)
 
-    # color mode
-    cm = r.get(["color_mode", "colour_mode", "color_space", "colour_space", "colorspace", "color", "色彩模式", "颜色模式", "色彩空间", "模式"])
+    # color mode (bare "color"/"模式" excluded: they usually describe figure
+    # content, not a colour-space requirement; unknown values are discarded)
+    cm = r.get(["color_mode", "colour_mode", "color_space", "colour_space", "colorspace",
+                "色彩模式", "颜色模式", "色彩空间"])
     if isinstance(cm, dict):
         cm = cm.get("mode") or cm.get("name") or cm.get("value") or cm.get("space")
     if cm:
-        spec["color_mode"] = ap.canon_color(cm)
+        canon_cm = ap.canon_color(cm)
+        if canon_cm in {"RGB", "RGBA", "CMYK", "GRAY", "BW"}:
+            spec["color_mode"] = canon_cm
 
     # compression
     comp = r.get(["compression", "compress", "tiff_compression", "image_compression", "compression_type", "压缩", "压缩方式"])
@@ -432,7 +462,8 @@ def parse_spec(data: Any, figure_size_in: Optional[Tuple[float, float]] = None) 
         b = as_bool(fe)
         if b is not None:
             spec["font_embedded"] = b
-    fsize = r.get(["min_font_size_pt", "font_size_pt", "min_font_pt", "fontsize_pt", "font_size", "最小字号", "字号"])
+    fsize = r.get(["min_font_size_pt", "font_size_pt", "min_font_pt", "fontsize_pt", "font_size",
+                   "minimum_font_size", "min_font_size", "smallest_font_size", "min_font_size_points", "最小字号", "字号"])
     if fsize is not None:
         if isinstance(fsize, dict):
             fv = fsize.get("value") if "value" in fsize else (fsize.get("pt") if "pt" in fsize else None)
@@ -534,10 +565,15 @@ def parse_spec(data: Any, figure_size_in: Optional[Tuple[float, float]] = None) 
         if n is not None:
             spec["page_count"] = int(n)
 
-    # background color (optional)
+    # background color (optional); a transparent/none value means transparency,
+    # not a colour name (matplotlib cannot parse "transparent" as a facecolor)
     bg = r.get(["background_color", "bgcolor", "background", "facecolor", "背景色"])
     if isinstance(bg, str) and bg.strip():
-        spec["background_color"] = bg.strip()
+        bgv = bg.strip()
+        if _norm(bgv) in {"transparent", "none", "透明", "无背景", "背景透明"}:
+            spec["transparent"] = True
+        else:
+            spec["background_color"] = bgv
 
     spec["_raw_keys"] = sorted({_norm(k) for k, _ in r.items if isinstance(k, str)})[:120]
     return spec
@@ -764,6 +800,7 @@ def _load_figure_script(script: Path) -> Any:
         raise RuntimeError(f"cannot import figure script: {script}")
     module = importlib.util.module_from_spec(spec)
     old_cwd = os.getcwd()
+    figs_before = set(plt.get_fignums())
     try:
         os.chdir(str(script.parent))
         spec.loader.exec_module(module)
@@ -804,9 +841,13 @@ def _load_figure_script(script: Path) -> Any:
     elif hasattr(result, "figure") and isinstance(getattr(result, "figure"), Figure):
         fig = result.figure
     if fig is None:
-        fig = plt.gcf()
+        # Only accept a figure the script actually created during this call.
+        # plt.gcf() would fabricate a blank 6.4x4.8 figure and report it as valid.
+        new_figs = [n for n in plt.get_fignums() if n not in figs_before]
+        if new_figs:
+            fig = plt.figure(new_figs[-1])
     if fig is None:
-        raise RuntimeError("make_figure() did not create a matplotlib Figure")
+        raise RuntimeError("make_figure() did not return or create a matplotlib Figure")
     warnings_list = [str(w.message) for w in caught]
     return fig, warnings_list, module
 
@@ -838,14 +879,25 @@ def export_tiff(fig: Any, path: Path, spec: Dict[str, Any], warnings_list: List[
     os.close(tmp_fd)
     tmp_png = Path(tmp_name)
     meta: Dict[str, Any] = {"compression_probe": True}
+    # matplotlib truncates pixels with int(inch*dpi); at low dpi that truncation
+    # exceeds the size tolerance. Render at a higher dpi and resample to the
+    # exact rounded pixel dimensions so measured physical size stays truthful.
+    w_in, h_in = [float(x) for x in fig.get_size_inches()]
+    target_px = (max(1, int(round(w_in * dpi))), max(1, int(round(h_in * dpi))))
+    render_dpi = max(dpi, 600.0)
+    if w_in * render_dpi * h_in * render_dpi > 150_000_000:
+        render_dpi = dpi
     try:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            fig.savefig(tmp_png, format="png", dpi=dpi, transparent=transparent,
-                        facecolor=None if transparent else "white", edgecolor="none")
+            fig.savefig(tmp_png, format="png", dpi=render_dpi, transparent=transparent,
+                        facecolor="none" if transparent else "white", edgecolor="none")
         warnings_list.extend(str(w.message) for w in caught)
+        meta["render_dpi"] = render_dpi
         with Image.open(tmp_png) as im:
             im.load()
+            if im.size != target_px:
+                im = im.resize(target_px, Image.LANCZOS)
             if transparent:
                 if im.mode != "RGBA":
                     im = im.convert("RGBA")
@@ -881,6 +933,10 @@ def export_tiff(fig: Any, path: Path, spec: Dict[str, Any], warnings_list: List[
                     im = im.convert("RGB")
 
             pil_comp = _TIFF_COMPRESSION_PIL.get(comp, "tiff_lzw")
+            if comp == "GROUP4" and im.mode != "1":
+                # libtiff refuses GROUP4 for anything but 1-bit images
+                im = im.convert("1")
+                meta["note"] = (meta.get("note", "") + "; GROUP4 requires 1-bit: converted to mode 1").strip("; ")
             save_kwargs: Dict[str, Any] = {"dpi": (dpi, dpi), "compression": pil_comp}
             if comp == "JPEG":
                 save_kwargs["quality"] = 95
@@ -905,7 +961,7 @@ def _save_pdf(fig: Any, path: Path, spec: Dict[str, Any], warnings_list: List[st
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         fig.savefig(path, format="pdf", dpi=dpi, transparent=transparent,
-                    facecolor=None if transparent else "white", edgecolor="none",
+                    facecolor="none" if transparent else "white", edgecolor="none",
                     metadata={"Title": path.name, "Creator": "export_artwork.py"})
     warnings_list.extend(str(w.message) for w in caught)
 
@@ -1132,6 +1188,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap_parser.add_argument("output_dir", help="directory for the exported file and reports")
     args = ap_parser.parse_args(argv)
 
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
     req_path = Path(args.requirements).resolve()
     fig_script = Path(args.figure_script).resolve()
     out_dir = Path(args.output_dir).resolve()
@@ -1184,6 +1246,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         from matplotlib.figure import Figure
 
         fmt = ap.canon_format(spec.get("format"))
+        if not fmt:
+            raise ValueError(
+                "cannot determine target format: the requirements gave neither a "
+                "format field nor a file name with a .tiff/.pdf/.eps extension")
         if fmt not in {"TIFF", "PDF", "EPS"}:
             raise ValueError(f"unsupported target format: {spec.get('format')!r} (expected TIFF, PDF or EPS)")
 
@@ -1260,7 +1326,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                     pass
         else:
             fig.patch.set_alpha(1.0)
-            fig.patch.set_facecolor(spec.get("background_color") or "white")
+            try:
+                fig.patch.set_facecolor(spec.get("background_color") or "white")
+            except Exception:
+                fig.patch.set_facecolor("white")
+                warnings_list.append(
+                    f"unrecognized background_color {spec.get('background_color')!r}; used white")
 
         # Target file name
         file_name = Path(spec["file_name"]).name
@@ -1281,6 +1352,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             except Exception:
                 pass
             prev_info = _render_source_preview(fig, tmp_png)
+            ink = prev_info.get("ink_fraction")
+            if ink is not None and ink <= 1e-6:
+                raise ValueError(
+                    "figure contains no visible content (ink_fraction=0); "
+                    "refusing to report a blank export as valid")
             source_checks.update({
                 "text_clipped": bool(clipped),
                 "clipped_texts": clipped_texts[:20],
@@ -1367,7 +1443,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         status = result["status"]
         print(json.dumps({"status": status, "all_pass": preflight["all_pass"], "output_file": str(target),
                           "failed_checks": preflight["failures"]}, ensure_ascii=False))
-    except Exception as exc:
+    except BaseException as exc:  # noqa: BLE001 - SystemExit from a supplied script must still produce a report
         error = f"{type(exc).__name__}: {exc}"
         tb = traceback.format_exc()
         # Write an honest failure report even when export failed.
