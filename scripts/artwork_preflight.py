@@ -669,6 +669,22 @@ def _check(required: Any, measured: Any, passed: bool, **extra: Any) -> Dict[str
     return d
 
 
+def _sniff_format(path: Path) -> Optional[str]:
+    """Detect the real container type from magic bytes (never from the spec)."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(8)
+    except Exception:
+        return None
+    if head.startswith(b"%PDF-"):
+        return "PDF"
+    if head.startswith(b"%!PS"):
+        return "EPS"
+    if head[:4] in (b"II*\x00", b"MM\x00*"):
+        return "TIFF"
+    return "UNKNOWN"
+
+
 def build_preflight(path: Path, spec: Dict[str, Any], source_checks: Optional[Dict[str, Any]] = None,
                     render_info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Measure *path* and evaluate every requirement in *spec*.
@@ -684,9 +700,11 @@ def build_preflight(path: Path, spec: Dict[str, Any], source_checks: Optional[Di
         m = measure_eps(path)
     else:
         m = {"format": fmt, "readable": False, "errors": [f"unsupported format {fmt}"]}
+    measured_format = _sniff_format(path) or m.get("format")
     m["file_path"] = str(path)
     m["file_name"] = path.name
     m["format"] = fmt
+    m["measured_format"] = measured_format
     try:
         m["file_size_bytes"] = path.stat().st_size
     except Exception:
@@ -708,7 +726,7 @@ def build_preflight(path: Path, spec: Dict[str, Any], source_checks: Optional[Di
     req_name = spec.get("file_name")
     if req_name:
         checks["file_name"] = _check(req_name, path.name, path.name == req_name)
-    checks["format"] = _check(fmt, m.get("format"), m.get("format") == fmt)
+    checks["format"] = _check(fmt, measured_format, measured_format == fmt)
 
     # 3. physical size
     for dim in ("width_mm", "height_mm"):
