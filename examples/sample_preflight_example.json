@@ -1,0 +1,392 @@
+{
+  "schema_version": "1.0",
+  "generated_by": "export_artwork.py / artwork_preflight.py",
+  "file": {
+    "path": "example_figure.tiff",
+    "name": "example_figure.tiff",
+    "format": "TIFF",
+    "size_bytes": 165240
+  },
+  "requirements_applied": {
+    "case_id": "EXAMPLE-ONLY-TIFF-600",
+    "format": "TIFF",
+    "file_name": "example_figure.tiff",
+    "dpi": 600.0,
+    "width_mm": 85.0,
+    "height_mm": 60.0,
+    "color_mode": "RGB",
+    "compression": "LZW",
+    "font_family": "DejaVu Sans",
+    "font_embedded": true,
+    "transparent": false,
+    "line_width_pt": 1.0,
+    "max_file_size_bytes": 2048000,
+    "font_family_used": "DejaVu Sans",
+    "font_family_requested": "DejaVu Sans",
+    "font_family_chain": [
+      "DejaVu Sans",
+      "SimHei"
+    ],
+    "original_figure_size_in": [
+      3.2,
+      2.2
+    ],
+    "layout_fix": "tight_layout"
+  },
+  "measurements": {
+    "format": "TIFF",
+    "readable": true,
+    "errors": [],
+    "page_count": 1,
+    "pixel_width": 2007,
+    "pixel_height": 1417,
+    "color_mode_raw": "RGB",
+    "bits_per_sample": [
+      8,
+      8,
+      8
+    ],
+    "samples_per_pixel": 3,
+    "photometric": 2,
+    "dpi_x": 600.0,
+    "dpi_y": 600.0,
+    "dpi": 600.0,
+    "width_mm": 84.963,
+    "height_mm": 59.986333333333334,
+    "compression": "LZW",
+    "has_alpha": false,
+    "background_transparent": false,
+    "color_mode": "RGB",
+    "color_mode_measured": "RGB",
+    "file_path": "example_figure.tiff",
+    "file_name": "example_figure.tiff",
+    "file_size_bytes": 165240
+  },
+  "source_checks": {
+    "text_clipped": false,
+    "clipped_texts": [],
+    "edge_ink_touch": false,
+    "preview_width": 401,
+    "preview_height": 283,
+    "ink_fraction": 0.06362186406774582,
+    "preview_error": null,
+    "glyph_warnings": [],
+    "warnings": [],
+    "source_line_width_min_pt": 1.0,
+    "source_font_size_min_pt": 7.0,
+    "font_family_requested": "DejaVu Sans",
+    "font_family_used": "DejaVu Sans"
+  },
+  "render_check": {
+    "attempted": true,
+    "ok": true,
+    "method": "Pillow",
+    "preview_path": null,
+    "note": "Pillow verify() succeeded"
+  },
+  "checks": {
+    "file_readable": {
+      "required": true,
+      "measured": true,
+      "pass": true,
+      "method": "structural parse"
+    },
+    "render_ok": {
+      "required": true,
+      "measured": true,
+      "pass": true,
+      "method": "Pillow"
+    },
+    "file_name": {
+      "required": "example_figure.tiff",
+      "measured": "example_figure.tiff",
+      "pass": true
+    },
+    "format": {
+      "required": "TIFF",
+      "measured": "TIFF",
+      "pass": true
+    },
+    "width_mm": {
+      "required": 85.0,
+      "measured": 84.963,
+      "pass": true,
+      "tolerance_mm": 0.17
+    },
+    "height_mm": {
+      "required": 60.0,
+      "measured": 59.9863,
+      "pass": true,
+      "tolerance_mm": 0.15
+    },
+    "dpi": {
+      "required": 600.0,
+      "measured": 600.0,
+      "pass": true
+    },
+    "color_mode": {
+      "required": "RGB",
+      "measured": "RGB",
+      "pass": true
+    },
+    "compression": {
+      "required": "LZW",
+      "measured": "LZW",
+      "pass": true
+    },
+    "font_family": {
+      "required": "DejaVu Sans",
+      "measured": null,
+      "pass": true,
+      "applicable": false,
+      "note": "raster format: fonts are not stored as text/font objects; source font family is in source_checks"
+    },
+    "font_embedded": {
+      "required": true,
+      "measured": null,
+      "pass": true,
+      "applicable": false,
+      "note": "raster format: no font objects are stored"
+    },
+    "transparent": {
+      "required": false,
+      "measured": false,
+      "pass": true
+    },
+    "line_width_pt": {
+      "required": 1.0,
+      "measured": 1.0,
+      "pass": true,
+      "method": "source artists (raster file has no stroke widths)"
+    },
+    "file_size_bytes": {
+      "required": 2048000,
+      "measured": 165240,
+      "pass": true
+    },
+    "text_clipped": {
+      "required": false,
+      "measured": false,
+      "pass": true,
+      "method": "matplotlib text bbox vs canvas"
+    },
+    "edge_ink_touch": {
+      "required": false,
+      "measured": false,
+      "pass": true,
+      "applicable": false,
+      "warning": false,
+      "method": "rendered preview border ink check (heuristic)"
+    },
+    "source_line_width_pt": {
+      "required": ">= configured minimum",
+      "measured": 1.0,
+      "pass": true,
+      "applicable": false,
+      "method": "source artists"
+    },
+    "font_size_pt": {
+      "required": null,
+      "measured": 7.0,
+      "pass": true,
+      "applicable": false,
+      "note": "not specified in requirements"
+    },
+    "vector_elements": {
+      "required": null,
+      "measured": {
+        "vector_path_count": null,
+        "raster_image_count": 0
+      },
+      "pass": true,
+      "applicable": false,
+      "note": "not specified in requirements"
+    },
+    "page_count": {
+      "required": null,
+      "measured": 1,
+      "pass": true,
+      "applicable": false,
+      "note": "not specified in requirements"
+    },
+    "glyph_warnings": {
+      "required": null,
+      "measured": 0,
+      "pass": true,
+      "applicable": false,
+      "note": "not specified in requirements"
+    }
+  },
+  "checks_list": [
+    {
+      "metric": "file_readable",
+      "required": true,
+      "measured": true,
+      "pass": true,
+      "method": "structural parse"
+    },
+    {
+      "metric": "render_ok",
+      "required": true,
+      "measured": true,
+      "pass": true,
+      "method": "Pillow"
+    },
+    {
+      "metric": "file_name",
+      "required": "example_figure.tiff",
+      "measured": "example_figure.tiff",
+      "pass": true
+    },
+    {
+      "metric": "format",
+      "required": "TIFF",
+      "measured": "TIFF",
+      "pass": true
+    },
+    {
+      "metric": "width_mm",
+      "required": 85.0,
+      "measured": 84.963,
+      "pass": true,
+      "tolerance_mm": 0.17
+    },
+    {
+      "metric": "height_mm",
+      "required": 60.0,
+      "measured": 59.9863,
+      "pass": true,
+      "tolerance_mm": 0.15
+    },
+    {
+      "metric": "dpi",
+      "required": 600.0,
+      "measured": 600.0,
+      "pass": true
+    },
+    {
+      "metric": "color_mode",
+      "required": "RGB",
+      "measured": "RGB",
+      "pass": true
+    },
+    {
+      "metric": "compression",
+      "required": "LZW",
+      "measured": "LZW",
+      "pass": true
+    },
+    {
+      "metric": "font_family",
+      "required": "DejaVu Sans",
+      "measured": null,
+      "pass": true,
+      "applicable": false,
+      "note": "raster format: fonts are not stored as text/font objects; source font family is in source_checks"
+    },
+    {
+      "metric": "font_embedded",
+      "required": true,
+      "measured": null,
+      "pass": true,
+      "applicable": false,
+      "note": "raster format: no font objects are stored"
+    },
+    {
+      "metric": "transparent",
+      "required": false,
+      "measured": false,
+      "pass": true
+    },
+    {
+      "metric": "line_width_pt",
+      "required": 1.0,
+      "measured": 1.0,
+      "pass": true,
+      "method": "source artists (raster file has no stroke widths)"
+    },
+    {
+      "metric": "file_size_bytes",
+      "required": 2048000,
+      "measured": 165240,
+      "pass": true
+    },
+    {
+      "metric": "text_clipped",
+      "required": false,
+      "measured": false,
+      "pass": true,
+      "method": "matplotlib text bbox vs canvas"
+    },
+    {
+      "metric": "edge_ink_touch",
+      "required": false,
+      "measured": false,
+      "pass": true,
+      "applicable": false,
+      "warning": false,
+      "method": "rendered preview border ink check (heuristic)"
+    },
+    {
+      "metric": "source_line_width_pt",
+      "required": ">= configured minimum",
+      "measured": 1.0,
+      "pass": true,
+      "applicable": false,
+      "method": "source artists"
+    },
+    {
+      "metric": "font_size_pt",
+      "required": null,
+      "measured": 7.0,
+      "pass": true,
+      "applicable": false,
+      "note": "not specified in requirements"
+    },
+    {
+      "metric": "vector_elements",
+      "required": null,
+      "measured": {
+        "vector_path_count": null,
+        "raster_image_count": 0
+      },
+      "pass": true,
+      "applicable": false,
+      "note": "not specified in requirements"
+    },
+    {
+      "metric": "page_count",
+      "required": null,
+      "measured": 1,
+      "pass": true,
+      "applicable": false,
+      "note": "not specified in requirements"
+    },
+    {
+      "metric": "glyph_warnings",
+      "required": null,
+      "measured": 0,
+      "pass": true,
+      "applicable": false,
+      "note": "not specified in requirements"
+    }
+  ],
+  "failures": [],
+  "all_pass": true,
+  "export_info": {
+    "method": "matplotlib -> PNG -> Pillow TIFF",
+    "compression": "LZW",
+    "dpi": 600.0,
+    "compression_probe": true,
+    "size_optimization": [
+      "within limit"
+    ]
+  },
+  "case_id": "EXAMPLE-ONLY-TIFF-600",
+  "summary": {
+    "all_pass": true,
+    "checked": 21,
+    "failed": []
+  },
+  "_note": "Example output from the bundled synthetic example; not a hidden test result."
+}

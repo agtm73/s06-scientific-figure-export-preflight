@@ -1,0 +1,19 @@
+{
+  "case_id": "EXAMPLE-ONLY-TIFF-600",
+  "_note": "Illustrative input for the bundled example; not a hidden test case.",
+  "file_name": "example_figure.tiff",
+  "format": "TIFF",
+  "width_mm": 85,
+  "height_mm": 60,
+  "dpi": 600,
+  "color_mode": "RGB",
+  "compression": "LZW",
+  "font_family": "DejaVu Sans",
+  "font_embedded": true,
+  "transparent": false,
+  "line_width_pt": 1.0,
+  "max_file_size_kb": 2000,
+  "output_contract": {
+    "required_fields": ["case_id", "figure_file", "preflight_file", "all_pass"]
+  }
+}

@@ -1,0 +1,7 @@
+# Runtime dependencies used by export_artwork.py
+# Python 3.10+
+matplotlib>=3.6
+numpy>=1.21
+Pillow>=9.0
+# Optional external renderer for PDF visual check:
+#   poppler-utils (pdftoppm) on PATH
