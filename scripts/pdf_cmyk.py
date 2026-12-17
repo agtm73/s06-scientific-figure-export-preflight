@@ -103,9 +103,29 @@ def rewrite_pdf_content(text: str, target: str) -> Tuple[str, Dict[str, int]]:
 _OBJ_HEAD = re.compile(rb"(?<![\w])(\d+)\s+(\d+)\s+obj\b")
 
 
+def _stream_regions(raw: bytes) -> List[Tuple[int, int]]:
+    """Byte ranges of stream payloads, where 'N 0 obj' byte patterns are data,
+    not object headers."""
+    regions: List[Tuple[int, int]] = []
+    for sm in re.finditer(rb"(?<!end)stream\r?\n", raw):
+        start = sm.end()
+        end = raw.find(b"endstream", start)
+        if end == -1:
+            continue
+        regions.append((start, end))
+    return regions
+
+
 def _parse_objects(raw: bytes) -> Tuple[List[Dict[str, Any]], Dict[int, int]]:
+    streams = _stream_regions(raw)
+
+    def in_stream(pos: int) -> bool:
+        return any(a <= pos < b for a, b in streams)
+
     int_objects: Dict[int, int] = {}
     for im in re.finditer(rb"(?<![\w])(\d+)\s+0\s+obj\s*(\d+)\s*endobj", raw):
+        if in_stream(im.start()):
+            continue
         try:
             int_objects[int(im.group(1))] = int(im.group(2))
         except Exception:
@@ -113,6 +133,8 @@ def _parse_objects(raw: bytes) -> Tuple[List[Dict[str, Any]], Dict[int, int]]:
 
     objects: List[Dict[str, Any]] = []
     for m in _OBJ_HEAD.finditer(raw):
+        if in_stream(m.start()):
+            continue
         num, gen = int(m.group(1)), int(m.group(2))
         obj_start = m.end()
         endobj = raw.find(b"endobj", obj_start)
