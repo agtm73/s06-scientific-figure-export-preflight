@@ -32,6 +32,11 @@ Do not invent measurements, resize a raster to fake DPI, or change scientific co
 
    The root launcher `/skills/weekly-skill/export_artwork.py` accepts the same three arguments. Run it with the case's real paths. It creates the named output file, `preflight.json` and `result.json`.
 
+   Before running:
+   - If `/skills/weekly-skill/` does not exist, locate `export_artwork.py` in the directory containing this `SKILL.md` and use that path instead; the CLI contract (`<requirements.json> <figure_script.py> <output_dir>`) is unchanged.
+   - Use `python3` if `python` is not on PATH.
+   - The exporter needs `matplotlib`, `numpy` and `Pillow` (see `requirements.txt`). If an import fails, install them once with `pip install -r requirements.txt` (or `pip install matplotlib numpy Pillow`) and re-run; record this in `limitations`.
+
 3. **Read the preflight result.**
    - Open `/app/output/preflight.json`; check `all_pass` and `failures`.
    - Each check in `checks` has `required`, `measured`, `pass`; `measured` was parsed from the real file.
@@ -44,7 +49,7 @@ Do not invent measurements, resize a raster to fake DPI, or change scientific co
 
 5. **Final visual and file check.**
    - Confirm the target file exists with the exact `file_name`, opens/parses, and has the requested physical size and format.
-   - If a PDF renderer is available, inspect the preview; otherwise rely on `render_ok`, `text_clipped`, `glyph_warnings` and structural measurements, and say which check was not possible.
+   - If a PDF renderer (`pdftoppm`) is available, inspect the preview; otherwise rely on `render_ok`, `text_clipped`, `glyph_warnings` and structural measurements, and state explicitly in `limitations` that a render-level check was not possible. Do not claim visual completeness you did not verify.
    - Do not place preview PNGs, logs or credentials into `/app/output` unless the contract explicitly requires them. Never put API keys or account data in any file.
 
 6. **Report.**
