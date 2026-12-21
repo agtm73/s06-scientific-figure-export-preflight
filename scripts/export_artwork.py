@@ -486,6 +486,42 @@ def parse_spec(data: Any, figure_size_in: Optional[Tuple[float, float]] = None) 
     if spec.get("color_mode") == "RGBA" and "transparent" not in spec:
         spec["transparent"] = True
 
+    # contract field: transparency_allowed (False -> no alpha anywhere; semi-transparent
+    # colours must be composited onto white before export)
+    ta = r.get(["transparency_allowed", "allow_transparency", "transparency_permitted",
+                "alpha_allowed", "允许透明", "允许透明度"])
+    if ta is not None:
+        b = as_bool(ta)
+        if b is not None:
+            spec["no_transparency"] = not b
+
+    # contract field: fonts ("embed" | "outline" | null); TIFF uses null
+    fm = r.get(["fonts", "font_mode", "font_handling", "font_treatment", "字体处理", "字体嵌入方式"])
+    if isinstance(fm, dict):
+        fm = fm.get("mode") or fm.get("value") or fm.get("handling")
+    if fm is not None:
+        sfm = re.sub(r"[^a-z]+", "", str(fm).lower())
+        if sfm in {"embed", "embedded", "embedding", "嵌入"} or "embed" in sfm:
+            spec["fonts_mode"] = "embed"
+        elif sfm in {"outline", "outlined", "outlines", "curves", "topath", "paths", "转曲", "轮廓"} or "outline" in sfm:
+            spec["fonts_mode"] = "outline"
+        else:
+            spec["fonts_mode"] = str(fm).strip().lower()
+
+    # contract field: journal name (informational only)
+    jr = r.get(["journal", "journal_name", "期刊", "期刊名称"])
+    if jr is not None and not isinstance(jr, (dict, list)):
+        spec["journal"] = str(jr)
+
+    # contract field: max_height_mm — an upper bound, not an exact height;
+    # keep the figure's aspect ratio and cap the height at this value
+    mh = r.get(["max_height_mm", "height_max_mm", "maxheight_mm", "max_height",
+                "height_limit_mm", "最大高度", "高度上限", "限高"])
+    if mh is not None and not isinstance(mh, (dict, list)):
+        v = _length_mm(mh, "mm")
+        if v is not None and v > 0:
+            spec["max_height_mm"] = v
+
     # line width
     for key in ("min_line_width_pt", "line_width_pt", "linewidth_pt", "min_linewidth_pt", "minimum_line_width_pt",
                 "line_width", "linewidth", "min_line_width", "线宽"):
@@ -856,6 +892,146 @@ def _load_figure_script(script: Path) -> Any:
 # Export backends
 # ---------------------------------------------------------------------------
 
+def _flatten_alpha_artists(fig: Any) -> int:
+    """Composite every semi-transparent artist colour onto white in place.
+
+    Contract requirement when transparency_allowed is false: semi-transparent
+    colours must be flattened as c_out = alpha * c + (1 - alpha) * 1.0, so the
+    exported file contains no ExtGState alpha, no soft masks and no alpha
+    channels. Returns the number of colours adjusted."""
+    import matplotlib.colors as mcolors
+
+    adjusted = 0
+
+    def flat(color: Any) -> Any:
+        nonlocal adjusted
+        try:
+            r, g, b, a = mcolors.to_rgba(color)
+        except Exception:
+            return color
+        if a >= 0.999:
+            return color
+        adjusted += 1
+        return (a * r + (1 - a), a * g + (1 - a), a * b + (1 - a), 1.0)
+
+    def flat_array(arr: Any) -> Any:
+        nonlocal adjusted
+        try:
+            import numpy as np
+            a = np.asarray(arr, dtype=float)
+            if a.ndim == 2 and a.shape[1] == 4 and (a[:, 3] < 0.999).any():
+                alpha = a[:, 3:4]
+                a[:, :3] = alpha * a[:, :3] + (1.0 - alpha)
+                a[:, 3] = 1.0
+                adjusted += 1
+                return a
+        except Exception:
+            pass
+        return arr
+
+    for patch in fig.findobj(match=lambda x: hasattr(x, "get_facecolor") and hasattr(x, "set_facecolor")):
+        try:
+            patch.set_facecolor(flat(patch.get_facecolor()))
+            patch.set_edgecolor(flat(patch.get_edgecolor()))
+            if hasattr(patch, "set_alpha") and patch.get_alpha() not in (None, 1.0):
+                try:
+                    fc = mcolors.to_rgba(patch.get_facecolor())
+                    a = float(patch.get_alpha())
+                    if a < 0.999:
+                        patch.set_facecolor((a * fc[0] + (1 - a), a * fc[1] + (1 - a), a * fc[2] + (1 - a), 1.0))
+                        adjusted += 1
+                    patch.set_alpha(1.0)
+                except Exception:
+                    patch.set_alpha(1.0)
+        except Exception:
+            continue
+    import matplotlib.lines as mlines
+    for ln in fig.findobj(match=mlines.Line2D):
+        try:
+            ln.set_color(flat(ln.get_color()))
+            if ln.get_alpha() not in (None, 1.0):
+                import matplotlib.colors as _mc
+                c = _mc.to_rgba(ln.get_color())
+                a = float(ln.get_alpha())
+                ln.set_color((a * c[0] + (1 - a), a * c[1] + (1 - a), a * c[2] + (1 - a), 1.0))
+                ln.set_alpha(1.0)
+                adjusted += 1
+        except Exception:
+            continue
+    import matplotlib.collections as mcollections
+    for coll in fig.findobj(match=mcollections.Collection):
+        try:
+            if hasattr(coll, "get_facecolors") and len(coll.get_facecolors()):
+                coll.set_facecolors(flat_array(coll.get_facecolors()))
+            if hasattr(coll, "get_edgecolors") and len(coll.get_edgecolors()):
+                coll.set_edgecolors(flat_array(coll.get_edgecolors()))
+            if coll.get_alpha() not in (None, 1.0):
+                coll.set_alpha(1.0)
+        except Exception:
+            continue
+    import matplotlib.text as mtext
+    for t in fig.findobj(match=mtext.Text):
+        try:
+            t.set_color(flat(t.get_color()))
+            if t.get_alpha() not in (None, 1.0):
+                c = mcolors.to_rgba(t.get_color())
+                a = float(t.get_alpha())
+                t.set_color((a * c[0] + (1 - a), a * c[1] + (1 - a), a * c[2] + (1 - a), 1.0))
+                t.set_alpha(1.0)
+        except Exception:
+            continue
+    return adjusted
+
+
+def _outline_figure_text(fig: Any, warnings_list: List[str]) -> int:
+    """Replace every Text artist with filled vector paths (fonts: "outline").
+
+    After conversion the PDF/EPS contains no font objects and no extractable
+    text, matching the contract's outline mode. Returns converted count."""
+    import matplotlib.text as mtext
+    from matplotlib.textpath import TextPath
+    from matplotlib.patches import PathPatch
+    from matplotlib.transforms import Affine2D
+
+    try:
+        fig.canvas.draw()
+    except Exception:
+        pass
+    texts = [t for t in fig.findobj(match=mtext.Text) if t.get_visible() and str(t.get_text()).strip()]
+    converted = 0
+    for t in texts:
+        try:
+            s = str(t.get_text())
+            tp = TextPath((0, 0), s, size=float(t.get_fontsize()), prop=t.get_fontproperties())
+            ext = tp.get_extents()
+            ha = str(t.get_ha())
+            va = str(t.get_va())
+            dx = {"left": -ext.x0, "center": -(ext.x0 + ext.width / 2.0), "right": -ext.x1}.get(ha, -ext.x0)
+            dy = {"baseline": 0.0, "bottom": -ext.y0, "center": -(ext.y0 + ext.height / 2.0),
+                  "center_baseline": -(ext.y0 + ext.height / 2.0), "top": -ext.y1}.get(va, 0.0)
+            trans = Affine2D().translate(dx, dy).rotate_deg(float(t.get_rotation() or 0.0)) + t.get_transform()
+            patch = PathPatch(tp, transform=trans, facecolor=t.get_color(), edgecolor="none",
+                              lw=0, zorder=t.get_zorder(), clip_on=False)
+            if t.axes is not None:
+                t.axes.add_patch(patch)
+                if t.get_clip_on():
+                    try:
+                        patch.set_clip_on(True)
+                        patch.set_clip_path(t.axes.patch)
+                    except Exception:
+                        pass
+            else:
+                # tick labels / axis labels may have axes=None: draw at figure level
+                fig.add_artist(patch)
+            t.set_visible(False)
+            converted += 1
+        except Exception as exc:
+            warnings_list.append(f"outline: failed to convert text {str(t.get_text())[:30]!r}: {exc}")
+    return converted
+
+
+# ---------------------------------------------------------------------------
+
 _TIFF_COMPRESSION_PIL = {
     "NONE": "raw",
     "LZW": "tiff_lzw",
@@ -1181,6 +1357,126 @@ def build_result(out_dir: Path, file_name: str, req: Path, fig_script: Path, spe
 # Main
 # ---------------------------------------------------------------------------
 
+def _contract_checks(spec: Dict[str, Any], m: Dict[str, Any]) -> Dict[str, Any]:
+    """Build the preflight.json `checks` object in the exact contract shape
+    (task.md §6.4): each entry is {required, measured, pass}, with the
+    mandatory key set for the target format. Every measured value comes from
+    `m`, i.e. from parsing the real exported file."""
+    fmt = ap.canon_format(spec.get("format"))
+    checks: Dict[str, Any] = {}
+
+    # --- mandatory for all formats -------------------------------------
+    meas_fmt = m.get("measured_format") or m.get("format")
+    checks["format"] = {"required": fmt, "measured": meas_fmt, "pass": bool(meas_fmt == fmt)}
+
+    wm = m.get("width_mm")
+    if spec.get("width_mm") is not None:
+        req_w = round(float(spec["width_mm"]), 3)
+        checks["width_mm"] = {"required": req_w,
+                              "measured": round(wm, 3) if isinstance(wm, (int, float)) else wm,
+                              "pass": bool(isinstance(wm, (int, float)) and abs(wm - req_w) <= 0.5)}
+    else:
+        checks["width_mm"] = {"required": None,
+                              "measured": round(wm, 3) if isinstance(wm, (int, float)) else wm,
+                              "pass": isinstance(wm, (int, float))}
+
+    hm = m.get("height_mm")
+    if spec.get("max_height_mm"):
+        cap = float(spec["max_height_mm"])
+        checks["height_mm"] = {"required": f"<= {cap:g}",
+                               "measured": round(hm, 3) if isinstance(hm, (int, float)) else hm,
+                               "pass": bool(isinstance(hm, (int, float)) and hm <= cap + 0.1)}
+    elif spec.get("height_mm") is not None:
+        req_h = round(float(spec["height_mm"]), 3)
+        checks["height_mm"] = {"required": req_h,
+                               "measured": round(hm, 3) if isinstance(hm, (int, float)) else hm,
+                               "pass": bool(isinstance(hm, (int, float)) and abs(hm - req_h) <= 0.5)}
+    else:
+        checks["height_mm"] = {"required": None,
+                               "measured": round(hm, 3) if isinstance(hm, (int, float)) else hm,
+                               "pass": isinstance(hm, (int, float))}
+
+    # --- TIFF-specific --------------------------------------------------
+    if fmt == "TIFF":
+        if spec.get("dpi"):
+            dx = m.get("dpi_x") or m.get("dpi")
+            req_dpi = float(spec["dpi"])
+            checks["dpi"] = {"required": req_dpi,
+                             "measured": round(dx, 1) if isinstance(dx, (int, float)) else dx,
+                             "pass": bool(isinstance(dx, (int, float)) and abs(dx - req_dpi) <= max(1.0, 0.01 * req_dpi))}
+        if spec.get("color_mode"):
+            spell_req = {"RGB": "RGB", "RGBA": "RGB", "CMYK": "CMYK", "GRAY": "Grayscale", "BW": "Grayscale"}
+            req_cm = spell_req.get(str(spec["color_mode"]).upper(), str(spec["color_mode"]))
+            raw_cm = str(m.get("color_mode") or "").upper()
+            spell_meas = {"RGB": "RGB", "RGBA": "RGB", "CMYK": "CMYK", "SEPARATED": "CMYK",
+                          "GRAY": "Grayscale", "GREY": "Grayscale", "BW": "Grayscale",
+                          "MINISBLACK": "Grayscale", "MINISWHITE": "Grayscale", "L": "Grayscale", "1": "Grayscale"}
+            meas_cm = spell_meas.get(raw_cm, m.get("color_mode"))
+            checks["color_mode"] = {"required": req_cm, "measured": meas_cm, "pass": bool(meas_cm == req_cm)}
+        if str(spec.get("compression") or "").upper() == "LZW":
+            mc = m.get("compression")
+            checks["compression"] = {"required": "LZW", "measured": mc,
+                                     "pass": bool(str(mc or "").upper() == "LZW")}
+
+    # --- PDF/EPS-specific ----------------------------------------------
+    if fmt in {"PDF", "EPS"}:
+        fmode = spec.get("fonts_mode") or "embed"
+        if fmode == "outline":
+            no_fonts = (m.get("font_object_count") or 0) == 0 and (m.get("font_names") in (None, [])) and \
+                       (m.get("fonttype42_blocks") or 0) == 0 and (m.get("fonttype3_blocks") or 0) == 0 and \
+                       (m.get("fonttype1_blocks") or 0) == 0 and (m.get("truetype_font_blocks") or 0) == 0
+            no_text = (m.get("text_show_operator_count") or 0) == 0
+            ok = bool(no_fonts and no_text)
+            checks["fonts"] = {"required": "outline", "measured": "outlined (no fonts)" if ok else "fonts/text present",
+                               "pass": ok}
+        else:
+            types = [str(t) for t in (m.get("font_types") or [])]
+            label = "TrueType" if ("TrueType" in types or "CIDFontType2" in types) else \
+                    ("Type1" if "Type1" in types else (types[0] if types else
+                     ("TrueType" if (m.get("truetype_font_blocks") or m.get("fonttype42_blocks")) else "none")))
+            no_type3 = (m.get("type3_font_count") or 0) == 0 and (m.get("fonttype3_blocks") or 0) == 0
+            has_fonts = (m.get("font_object_count") or 0) > 0 or (m.get("font_names") or []) != []
+            text_ok = (m.get("text_show_operator_count") or 0) > 0
+            ok = bool(m.get("font_embedded")) and no_type3 and has_fonts and text_ok
+            checks["fonts"] = {"required": "embed", "measured": label, "pass": ok}
+        lw_req = spec.get("line_width_pt")
+        if lw_req is not None:
+            lw = m.get("line_width_min_pt")
+            checks["min_line_width_pt"] = {"required": f">= {float(lw_req):g}",
+                                           "measured": round(lw, 4) if isinstance(lw, (int, float)) else lw,
+                                           "pass": bool(isinstance(lw, (int, float)) and lw >= float(lw_req) - 1e-3)}
+        if fmt == "PDF" and (m.get("image_count") or 0) > 0 and spec.get("dpi"):
+            ed = m.get("min_image_effective_dpi")
+            checks["dpi"] = {"required": float(spec["dpi"]), "measured": ed,
+                             "pass": bool(isinstance(ed, (int, float)) and ed >= float(spec["dpi"]) - 1.0)}
+
+    # --- transparency when the contract forbids it ----------------------
+    if spec.get("no_transparency"):
+        if fmt == "TIFF":
+            has_alpha = bool(m.get("has_alpha"))
+            measured = "alpha channel" if has_alpha else "none"
+        else:
+            ao = bool(m.get("has_alpha_objects"))
+            sm = bool(m.get("has_smask"))
+            has_alpha = ao or sm
+            measured = ("alpha ExtGState" if ao else "soft mask") if has_alpha else "none"
+        checks["transparency"] = {"required": "none", "measured": measured, "pass": not has_alpha}
+
+    # --- mandatory for all formats -------------------------------------
+    size_bytes = m.get("file_size_bytes")
+    mb = (size_bytes / 1048576.0) if isinstance(size_bytes, (int, float)) else None
+    if spec.get("max_file_size_bytes"):
+        limit_mb = float(spec["max_file_size_bytes"]) / 1048576.0
+        checks["file_size_mb"] = {"required": f"<= {limit_mb:g}",
+                                  "measured": round(mb, 4) if mb is not None else None,
+                                  "pass": bool(mb is not None and mb <= limit_mb)}
+    else:
+        checks["file_size_mb"] = {"required": None,
+                                  "measured": round(mb, 4) if mb is not None else None,
+                                  "pass": mb is not None}
+    return checks
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap_parser = argparse.ArgumentParser(description="Export a matplotlib figure and preflight the real file.")
     ap_parser.add_argument("requirements", help="requirements JSON (technical spec or case.json)")
@@ -1300,6 +1596,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             orig_w, orig_h = fig.get_size_inches()
             spec["height_mm"] = float(spec["width_mm"]) * (orig_h / orig_w)
 
+        # Contract: max_height_mm is an upper bound, not an exact height.
+        if spec.get("max_height_mm") and spec.get("height_mm") and \
+                float(spec["height_mm"]) > float(spec["max_height_mm"]):
+            spec["height_mm"] = float(spec["max_height_mm"])
+
         if spec.get("width_mm") and spec.get("height_mm"):
             orig_w, orig_h = [float(x) for x in fig.get_size_inches()]
             fig.set_size_inches(float(spec["width_mm"]) / 25.4, float(spec["height_mm"]) / 25.4, forward=True)
@@ -1317,6 +1618,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             clipped, clipped_texts = _text_clipping(fig)
 
         # Background handling: transparent -> let savefig make patches transparent; opaque -> white.
+        if spec.get("no_transparency"):
+            # Contract: no alpha anywhere; semi-transparent colours are composited
+            # onto white and the background is always opaque.
+            spec["transparent"] = False
+            n_flat = _flatten_alpha_artists(fig)
+            if n_flat:
+                spec["alpha_flattened_colours"] = n_flat
         if spec.get("transparent"):
             fig.patch.set_alpha(0.0)
             for ax in fig.axes:
@@ -1341,6 +1649,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         target = out_dir / file_name
         if target.exists():
             target.unlink()
+
+        # Contract fonts=outline (PDF/EPS): convert all text to vector paths so the
+        # file contains no font objects and no extractable text.
+        if spec.get("fonts_mode") == "outline" and fmt in {"PDF", "EPS"}:
+            n_out = _outline_figure_text(fig, warnings_list)
+            spec["outlined_text_count"] = n_out
 
         # Source-level preview checks (also serves as fallback visual proof for formats without a local renderer)
         fd_prev, prev_name = tempfile.mkstemp(prefix=".source_preview_", suffix=".png", dir=str(out_dir))
@@ -1433,20 +1747,34 @@ def main(argv: Optional[List[str]] = None) -> int:
             "checked": len(preflight["checks"]),
             "failed": preflight["failures"],
         }
+        # Contract preflight.json (task.md §6.4): file / checks / all_pass with the
+        # exact mandatory key names; the extended internal report goes to
+        # preflight_internal.json.
+        contract_checks = _contract_checks(spec, preflight.get("measurements") or {})
+        contract = {
+            "file": file_name,
+            "checks": contract_checks,
+            "all_pass": all(c.get("pass") for c in contract_checks.values()) if contract_checks else False,
+        }
         preflight_path = out_dir / "preflight.json"
-        preflight_path.write_text(json.dumps(preflight, ensure_ascii=False, indent=2), encoding="utf-8")
+        preflight_path.write_text(json.dumps(contract, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            (out_dir / "preflight_internal.json").write_text(
+                json.dumps(preflight, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
 
         result = build_result(out_dir, file_name, req_path, fig_script, spec, preflight, case_data,
                               export_info, source_checks,
-                              status="completed" if preflight["all_pass"] else "partial")
+                              status="completed" if contract["all_pass"] else "partial")
         (out_dir / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
         status = result["status"]
-        print(json.dumps({"status": status, "all_pass": preflight["all_pass"], "output_file": str(target),
-                          "failed_checks": preflight["failures"]}, ensure_ascii=False))
+        print(json.dumps({"status": status, "all_pass": contract["all_pass"], "output_file": str(target),
+                          "failed_checks": [k for k, c in contract_checks.items() if not c.get("pass")]}, ensure_ascii=False))
     except BaseException as exc:  # noqa: BLE001 - SystemExit from a supplied script must still produce a report
         error = f"{type(exc).__name__}: {exc}"
         tb = traceback.format_exc()
-        # Write an honest failure report even when export failed.
+        # Write an honest failure report even when export failed, in the contract shape.
         preflight = {
             "schema_version": "1.0",
             "file": {"path": str(out_dir / file_name), "name": file_name, "format": spec.get("format")},
@@ -1462,7 +1790,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             "traceback": tb,
         }
         try:
-            (out_dir / "preflight.json").write_text(json.dumps(preflight, ensure_ascii=False, indent=2), encoding="utf-8")
+            (out_dir / "preflight.json").write_text(json.dumps(
+                {"file": file_name, "checks": {}, "all_pass": False, "error": error},
+                ensure_ascii=False, indent=2), encoding="utf-8")
+            (out_dir / "preflight_internal.json").write_text(
+                json.dumps(preflight, ensure_ascii=False, indent=2), encoding="utf-8")
             result = build_result(out_dir, file_name, req_path, fig_script, spec, preflight, case_data,
                                   export_info, source_checks, status="failed", error=error)
             (out_dir / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
