@@ -374,19 +374,56 @@ def measure_pdf(path: Path) -> Dict[str, Any]:
         out["font_embedded_note"] = f"{font_files} FontFile streams, {type3} Type3 fonts, {font_objects} font objects"
 
     # transparency / alpha
+    # Only semi-transparent states count (0.001 < v < 0.999): a fully
+    # transparent (/CA 0, e.g. from edgecolor="none") paints nothing, and
+    # fully opaque (/ca 1) is fine; neither violates a "no transparency" rule.
     alpha_values: List[float] = []
     for pat in (rb"/ca\s+([-+0-9.eE]+)", rb"/CA\s+([-+0-9.eE]+)"):
         for v in re.findall(pat, raw):
             fv = _f(v)
             if fv is not None:
                 alpha_values.append(fv)
-    has_alpha = any(v < 0.999 for v in alpha_values)
+    has_alpha = any(0.001 < v < 0.999 for v in alpha_values)
     out["has_alpha_objects"] = bool(has_alpha)
     out["alpha_values"] = sorted(set(round(v, 4) for v in alpha_values))[:12]
     out["has_smask"] = bool(re.search(rb"/SMask\s*(?:<<|/)", raw) and not re.search(rb"/SMask\s*/None", raw))
 
     # images and content streams
     out["image_count"] = len(re.findall(rb"/Subtype\s*/Image\b", raw))
+    # effective dpi of embedded bitmaps: pixel dims from XObject headers,
+    # displayed size from the cm matrix preceding each /ImN Do
+    try:
+        raw_t = raw.decode("latin-1", "replace")
+        xobj_map = {mm.group(1): mm.group(2) for mm in re.finditer(r"/([A-Za-z][A-Za-z0-9]*)\s+(\d+)\s+0\s+R", raw_t)}
+        dims_by_obj: Dict[str, Tuple[int, int]] = {}
+        # parse each object chunk individually; a single cross-file regex can
+        # start at an earlier object and assign the dims to the wrong number
+        for mm in re.finditer(r"(\d+)\s+0\s+obj\b", raw_t):
+            start = mm.end()
+            end = raw_t.find("endobj", start)
+            chunk = raw_t[start:end if end != -1 else start + 4096]
+            header = chunk.split("stream", 1)[0]
+            if not re.search(r"/Subtype\s*/Image", header):
+                continue
+            wm = re.search(r"/Width\s+(\d+)", header)
+            hm = re.search(r"/Height\s+(\d+)", header)
+            if wm and hm:
+                dims_by_obj[mm.group(1)] = (int(wm.group(1)), int(hm.group(1)))
+        effs: List[Dict[str, Any]] = []
+        cm_do = re.compile(r"([-+0-9.eE]+)\s+[-+0-9.eE]+\s+[-+0-9.eE]+\s+([-+0-9.eE]+)\s+[-+0-9.eE]+\s+[-+0-9.eE]+\s+cm\s*/([A-Za-z][A-Za-z0-9]*)\s+Do")
+        for cs in _pdf_content_streams(raw):
+            for mm in cm_do.finditer(cs.decode("latin-1", "replace")):
+                a, d, name = float(mm.group(1)), float(mm.group(2)), mm.group(3)
+                dims = dims_by_obj.get(xobj_map.get(name, ""))
+                if dims and abs(a) > 1e-9 and abs(d) > 1e-9:
+                    effs.append({"name": name,
+                                 "dpi_x": round(dims[0] * 72.0 / abs(a), 1),
+                                 "dpi_y": round(dims[1] * 72.0 / abs(d), 1)})
+        out["image_effective_dpi"] = effs
+        if effs:
+            out["min_image_effective_dpi"] = min(min(e["dpi_x"], e["dpi_y"]) for e in effs)
+    except Exception:
+        pass
     try:
         out["rgb_image_count"] = sum(
             1 for s in _pdf_streams(raw)
@@ -556,6 +593,11 @@ def measure_eps(path: Path) -> Dict[str, Any]:
     # transparency: PostScript transparency extensions (rarely emitted by matplotlib)
     out["has_alpha_objects"] = bool(re.search(r"(?:setopacityalpha|setshapealpha|\.setopacityalpha)\s+([0-9.]+)", text))
     out["background_transparent"] = bool(out["has_alpha_objects"] and re.search(r"setopacityalpha\s+0(?:\.0+)?\b", text))
+
+    # extractable text: (string) show operators, or glyphshow (matplotlib's
+    # Type42 path keeps glyph references that extractors map back to text)
+    out["text_show_operator_count"] = len(re.findall(r"\((?:\\.|[^\\()])*\)\s*(?:show|ashow)", text)) + \
+        len(re.findall(r"glyphshow", text))
 
     # line widths
     widths = [float(x) for x in re.findall(r"(?<![\w.\-])([0-9]*\.?[0-9]+)\s+setlinewidth", text)]
