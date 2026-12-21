@@ -38,8 +38,8 @@ Do not invent measurements, resize a raster to fake DPI, or change scientific co
    - The exporter needs `matplotlib`, `numpy` and `Pillow` (see `requirements.txt`). If an import fails, install them once with `pip install -r requirements.txt` (or `pip install matplotlib numpy Pillow`) and re-run; record this in `limitations`.
 
 3. **Read the preflight result.**
-   - Open `/app/output/preflight.json`; check `all_pass` and `failures`.
-   - Each check in `checks` has `required`, `measured`, `pass`; `measured` was parsed from the real file.
+   - Open `/app/output/preflight.json`; check `all_pass` and the per-check `pass` flags.
+   - The report follows the published contract (task.md §6.4): top level is `file` / `checks` / `all_pass`; every check has `required`, `measured`, `pass`, and `measured` was parsed from the real file. Mandatory keys: `format`, `width_mm`, `height_mm`, `file_size_mb` for every format; TIFF adds `dpi`, `color_mode` (and `compression` when LZW is required); PDF/EPS add `fonts`, `min_line_width_pt` (and `dpi` when a PDF embeds bitmaps); `transparency` is present when `transparency_allowed` is false. The extended internal report is in `preflight_internal.json`.
    - If a check fails, inspect whether the cause is fixable without violating the task (for example a wrong input path, a missing font, or a size limit). Re-run the exporter after a safe fix and re-read the new `preflight.json`. Never hand-edit a measured value or set `pass: true` by hand.
 
 4. **Complete `result.json` against the contract.**
@@ -57,6 +57,7 @@ Do not invent measurements, resize a raster to fake DPI, or change scientific co
 
 ## Rules and failure handling
 
+- **Canonical input schema (v2 contract)**: `journal`, `file_name`, `format`, `width_mm`, `max_height_mm`, `dpi`, `color_mode`, `compression`, `transparency_allowed`, `fonts`, `min_line_width_pt`, `max_file_size_mb`. `width_mm` is exact (±0.5 mm); `max_height_mm` is an upper bound and the figure's aspect ratio is preserved under it; `color_mode`/`compression` apply to TIFF only; `fonts` is `embed` (embedded non-Type-3 fonts, extractable text) or `outline` (all text converted to vector paths, no fonts); `min_line_width_pt` applies to every stroke in PDF/EPS; `transparency_allowed: false` means no alpha anywhere and semi-transparent colours are composited onto white. Alias spellings are still accepted, but the canonical keys take precedence.
 - **Physical size wins over the script's default figsize**: the exporter calls `set_size_inches()`; it does not use `bbox_inches='tight'`.
 - **Fonts**: the requested family must exist in the runtime; otherwise the exporter uses a documented fallback and the `font_family` check fails honestly. Do not claim the requested font was used.
 - **Transparency**: EPS/PostScript has no general background alpha; the exporter flattens and reports the limitation.
